@@ -337,6 +337,8 @@ curl -X GET "https://test.cardepass.com/openapi/v1/cards/CARD123456" \
     "maxCreditAmount": 10000.0,
     "cardOrganization": "Mastercard",
     "applyTime": "2025-01-10T08:00:00Z",
+    "mccWhitelist": ["0742", "3000", "5411"],
+    "mccWhitelistVersion": 1,
     "permissions": {
       "allowOpenCard": true,
       "allowTopUpCard": true,
@@ -440,6 +442,8 @@ curl -X GET "https://test.cardepass.com/openapi/v1/cards/CARD123456" \
 | └─ maxCreditAmount  | decimal  | 总额度上限 | 共享余额模式：单卡消费总额度                                  |
 | └─ cardOrganization | string   | 卡组织   | 卡组织（Mastercard/VISA等）                         |
 | └─ applyTime        | DateTime | 申请时间  | 卡片申请时间                                        |
+| └─ mccWhitelist     | string[] | MCC白名单 | 当前已生效的商户类别码数组（四位字符串，保留前导零）；未应用时为 null |
+| └─ mccWhitelistVersion | integer | MCC白名单版本 | 当前已生效的白名单版本号；未应用时为 null |
 | └─ permissions      | object   | 操作权限  | 卡片操作权限信息                                      |
 | &emsp;&emsp;├─ allowOpenCard    | boolean  | 允许开卡  | 是否允许开卡操作                                      |
 | &emsp;&emsp;├─ allowTopUpCard   | boolean  | 允许充值  | 是否允许充值操作                                      |
@@ -2531,6 +2535,7 @@ curl -X GET "https://test.cardepass.com/openapi/v1/transactions?transactionDateF
 
 | 版本号  | 发布日期       | 更新内容 |
 |------|------------|------|
+| v1.5 | 2026-12-22 | GET /v1/cards/{cardId} 响应新增 mccWhitelist 与 mccWhitelistVersion，用于返回卡当前已生效的 MCC 白名单及版本 |
 | v1.4 | 2025-12-10 | 权限控制优化：1）新增 allowUpdateLimit 权限属性；2）基于卡模式的权限控制（标准卡不允许修改限额，共享余额卡不允许充值和提现）；3）修正共享卡开卡和修改限额接口的总限额字段说明（maxCreditAmount 为必填字段，必须为整数且 >= 1） |
 | v1.0 | 2025-06-26 | 第一版  |
 | v1.1 | 2025-08-18 | 主要增加了产品相关权限说明，例如是否允许开卡，是否允许充值等权限  |
@@ -2538,8 +2543,8 @@ curl -X GET "https://test.cardepass.com/openapi/v1/transactions?transactionDateF
 | v1.3 | 2025-09-05 | 修正GET /v1/orders/standard接口文档：将orderType参数标记为必填，增加使用orderNo和customerOrderNo查询的curl示例 |
 ---
 
-**文档最后更新时间**: 2025-12-10
-**文档版本**: v1.4
+**文档最后更新时间**: 2026-12-22
+**文档版本**: v1.5
 **API版本**: v1
 **生成方式**: 基于OpenAPI规范(swagger.json)自动生成
 
