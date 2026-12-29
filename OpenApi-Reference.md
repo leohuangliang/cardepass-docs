@@ -39,6 +39,9 @@ Base URLs:
   - [GET 分页查询客户账户资金明细](#get-分页查询客户账户资金明细)
 - [交易管理](#交易管理)
   - [GET 查询交易流水（分页）](#get-查询交易流水分页)
+- [Webhook 消息管理](#webhook-消息管理)
+  - [GET 查询 Webhook 消息（分页）](#get-查询-webhook-消息分页)
+  - [POST 重发 Webhook 消息](#post-重发-webhook-消息)
 - [错误码说明](#错误码说明)
 - [最佳实践](#最佳实践)
 - [版本历史](#版本历史)
@@ -2488,6 +2491,233 @@ curl -X GET "https://test.cardepass.com/openapi/v1/transactions?transactionDateF
 
 ---
 
+## Webhook 消息管理
+
+当您的系统未能及时接收或处理 Webhook 推送时，可通过本模块按日期范围、卡ID查询推送到您 Webhook 的消息，并对推送失败的消息重新发送。
+
+查询结果中的 `id`、`type`、`createdTime`、`data` 与实际推送到您 Webhook 的报文字段取值完全一致，可以直接复用同一套验签与幂等逻辑处理查询到的消息；推送状态为 `Completed`、`Failed`、`Error` 的消息可以重新推送（`canResend` 为 `true`）。
+
+#### 消息类型说明（type）
+
+| 取值 | 中文名称 | 说明 |
+|-----|------|----|
+| ApplyCard | 开卡 | 开卡完成通知 |
+| CardTopUp | 卡充值 | 卡充值完成通知 |
+| CardPay | 卡消费 | 卡消费（预授权、入账、退款等）通知 |
+| AccountBalance | 账户余额变更 | 资金账户余额变动通知，与具体卡片无关 |
+| CreditLimit | 修改限额 | 卡限额变更结果通知 |
+| CardBlock | 卡冻结 | 卡冻结结果通知 |
+| CardUnblock | 卡解冻 | 卡解冻结果通知 |
+| CardCancel | 销卡 | 销卡结果通知 |
+| CardWithdraw | 卡余额转出 | 卡余额转出结果通知 |
+
+#### 推送状态说明（status）
+
+| 取值 | 中文名称 | 说明 |
+|-----|------|----|
+| Init | 待推送 | 消息已生成，等待推送 |
+| Pending | 推送中 | 正在推送 |
+| Completed | 推送成功 | 您的服务已返回 HTTP 200 |
+| Error | 推送失败，自动重试中 | 推送未成功，系统会自动重试；此状态下也可手动重发 |
+| Failed | 推送失败 | 已达到最大重试次数，不再自动重试；需要手动重发 |
+| Cancel | 已取消 | 生成消息时 Webhook 未启用或未订阅该消息类型，未进行推送 |
+
+---
+
+### GET 查询 Webhook 消息（分页）
+
+**接口地址：** GET /v1/webhook-messages
+
+**功能描述：** 按消息创建日期范围查询推送到您 Webhook 的消息，可按卡ID、消息类型、推送状态筛选；按消息创建时间倒序返回，用于核对推送记录、补取未成功接收的消息
+
+#### 请求参数
+
+| 参数名称          | 参数位置 | 参数类型  | 是否必填 | 中文名称        | 参数描述 |
+|---------------|------|-------|------|-------------|------------------------------------------------------------------------------------------------------------------------|
+| Authorization | header | string | 是    | 授权头         | Bearer {access_token} |
+| createdDateFrom | query | string | 是    | 消息创建开始日期/时间 | 支持两种格式：纯日期（如 2026-12-01），视为 UTC 当天 00:00:00；完整时间（如 2026-12-01T16:00:00Z），按精确时间 |
+| createdDateTo | query | string | 是    | 消息创建结束日期/时间 | 纯日期（如 2026-12-07），包含该日全天（UTC）；完整时间（如 2026-12-01T16:00:00Z），按精确时间（包含边界）。开始与结束的日期跨度不能超过 31 天 |
+| cardId        | query | string | 否    | 卡ID          | 仅查询与该卡相关的消息；不传则查询所有消息 |
+| type          | query | string | 否    | 消息类型        | 消息类型筛选，取值见"消息类型说明" |
+| status        | query | string | 否    | 推送状态        | 推送状态筛选，取值见"推送状态说明" |
+| pageSize      | query | integer | 否    | 每页数量        | 每页返回的记录数，默认20，最大100 |
+| pageCursor    | query | string | 否    | 分页游标        | 首次查询不传；后续查询传入上一页响应中的 pageCursor 原值。返回"None"时表示已到最后一页 |
+
+#### 请求示例
+
+```bash
+# 查询某一天的消息
+curl -X GET "https://test.cardepass.com/openapi/v1/webhook-messages?createdDateFrom=2026-12-01&createdDateTo=2026-12-01" \
+  -H "Authorization: Bearer your_access_token"
+
+# 按卡ID查询一段时间内推送失败的消息
+curl -X GET "https://test.cardepass.com/openapi/v1/webhook-messages?createdDateFrom=2026-12-01&createdDateTo=2026-12-07&cardId=6b2fde85aa267f6e3667d077&status=Failed&pageSize=50" \
+  -H "Authorization: Bearer your_access_token"
+
+# 分页查询（获取下一页）：pageCursor 取上一页响应中的值，原样拼接到请求地址，其余查询条件保持不变
+curl -X GET "https://test.cardepass.com/openapi/v1/webhook-messages?createdDateFrom=2026-12-01&createdDateTo=2026-12-07&pageCursor=AbC%2BdEf%2FGhIjKlMn0PqRsTuVwXyZ12%2B3%2F4%3D%3D" \
+  -H "Authorization: Bearer your_access_token"
+```
+
+#### 响应示例
+
+```json
+{
+  "responseId": "12345678-1234-1234-1234-123456789012",
+  "hasError": false,
+  "errorCode": "",
+  "errorMessage": "",
+  "data": {
+    "pageCursor": "AbC%2BdEf%2FGhIjKlMn0PqRsTuVwXyZ12%2B3%2F4%3D%3D",
+    "pageSize": 20,
+    "data": [
+      {
+        "id": "6b2fde85aa267f6e3667d077",
+        "type": "CardPay",
+        "createdTime": "2026-12-03T10:00:00.000Z",
+        "data": "{\"id\":\"TRANS-8f3c1a2b9d7e4f60a1b2c3d4\",\"authTime\":\"2026-12-03T09:59:58.123Z\",\"cardInfo\":{\"id\":\"6b1bc776c16d5af2aa4acc97\",\"productCode\":\"UAV7TYIJ\",\"maskCardNumber\":\"424242******9752\",\"cardModel\":\"Standard\",\"cardCurrency\":\"USD\"},\"status\":\"Settled\",\"fundsDirection\":\"Expenditure\",\"transactionType\":\"Consume\"}",
+        "cardId": "6b1bc776c16d5af2aa4acc97",
+        "status": "Failed",
+        "retryCount": 8,
+        "completedOn": null,
+        "lastAttemptTime": "2026-12-03T10:10:05.123Z",
+        "lastAttemptHttpStatusCode": 500,
+        "canResend": true
+      }
+    ]
+  }
+}
+```
+
+#### 响应参数说明
+
+| 参数名称 | 参数类型 | 中文名称 | 参数描述 |
+|-------|--------|-------|------------------------------------------------------------------------------------------------------------------------|
+| responseId | string | 响应ID | 响应Id，需调用方保存，用于排查调用遇到的问题 |
+| hasError | boolean | 是否有错误 | 是否有错误发生 |
+| errorCode | string | 错误码 | 错误代码 |
+| errorMessage | string | 错误信息 | 错误信息 |
+| data | object | 数据 | 分页查询结果数据 |
+| ├─ pageCursor | string | 分页游标 | 下一页的分页游标，"None"表示已到最后一页 |
+| ├─ pageSize | integer | 每页数量 | 每页返回的记录数 |
+| └─ data | array[object] | 消息列表 | 消息记录列表，按消息创建时间倒序 |
+| 　├─ id | string | 消息ID | 消息唯一标识，即 Webhook 推送报文中的 id |
+| 　├─ type | string | 消息类型 | 即 Webhook 推送报文中的 type，取值见"消息类型说明" |
+| 　├─ createdTime | datetime | 消息创建时间 | ISO 8601 UTC 时间字符串，即 Webhook 推送报文中的 createdTime |
+| 　├─ data | string | 消息内容 | JSON 字符串，即 Webhook 推送报文中的 data。解析后为该类型的消息内容；验签时请直接使用该字符串，不要重新序列化 |
+| 　├─ cardId | string | 卡ID | 消息关联的卡片ID；与具体卡片无关的消息（如账户余额变更）为 null |
+| 　├─ status | string | 推送状态 | 取值见"推送状态说明" |
+| 　├─ retryCount | integer | 失败次数 | 推送失败的次数，首次推送失败也计入 |
+| 　├─ completedOn | datetime | 推送成功时间 | 推送成功的时间，未推送成功时为 null |
+| 　├─ lastAttemptTime | datetime | 最近推送时间 | 最近一次向回调地址发起推送的时间；尚未向回调地址推送过时为 null |
+| 　├─ lastAttemptHttpStatusCode | integer | 最近推送HTTP状态码 | 最近一次推送收到的 HTTP 状态码；尚未向回调地址推送过，或请求未收到响应（如超时、连接失败）时为 null |
+| 　└─ canResend | boolean | 是否可重发 | 当前状态是否允许重发 |
+
+#### 使用说明
+
+1. **验签**：查询到的消息可用 Webhook 签名密钥验证，方式与 Webhook 推送相同——将 `id`、`type`、`createdTime`、`data`（字符串本身）与固定值 `1.0` 依次拼接后计算 HMAC-SHA256，结果为 Base64 字符串
+2. **翻页**：翻页时请保持与其余查询条件不变（日期范围、卡ID、消息类型、推送状态），并把上一页响应的 `pageCursor` 原样拼接到请求地址
+3. **时间口径**：所有日期时间均按 UTC 计算；需要查询更长时间范围时，请按不超过 31 天分段查询
+
+#### 状态码说明
+
+| 状态码 | 说明   | 解决方案     |
+|-----|------|----------|
+| 200 | 成功   | 请求处理成功   |
+| 400 | 请求参数错误 | 检查消息类型、推送状态取值是否正确 |
+| 401 | 未授权  | 重新获取访问令牌 |
+
+#### 业务错误码
+
+HTTP 状态码为 200 且 `hasError` 为 `true` 时，`errorCode` 的可能取值：
+
+| 错误码 | 错误说明 | 解决方案 |
+|-----|-------|-------|
+| api_notify_date_required | 未指定消息创建日期范围 | 同时传入 createdDateFrom 与 createdDateTo |
+| api_notify_date_format_invalid | 日期格式无效 | 使用 yyyy-MM-dd 或 yyyy-MM-ddTHH:mm:ssZ 格式 |
+| begin_time_greater_equal_then_end_time | 开始时间晚于结束时间 | 检查 createdDateFrom 与 createdDateTo 的先后顺序 |
+| api_notify_date_range_too_large | 日期跨度超过限制 | 单次查询的日期跨度不能超过 31 天，请分段查询 |
+| pagesize_over_range | 每页数量超过限制 | pageSize 不能超过 100 |
+| api_notify_page_cursor_invalid | 分页游标无效 | 原样使用上一页响应返回的 pageCursor，并保持查询条件不变 |
+
+---
+
+### POST 重发 Webhook 消息
+
+**接口地址：** POST /v1/webhook-messages/{id}/resend
+
+**功能描述：** 按当前的 Webhook 配置（回调地址、签名密钥）重新推送指定消息。仅推送状态为 Completed、Failed、Error 的消息可重发
+
+#### 请求参数
+
+| 参数名称 | 参数位置 | 参数类型 | 是否必填 | 中文名称 | 参数描述 |
+|------|------|------|------|-------|--------------------------|
+| Authorization | header | string | 是 | 授权头 | Bearer {access_token} |
+| id | path | string | 是 | 消息ID | 消息唯一标识，即查询接口返回的 id |
+
+#### 请求示例
+
+```bash
+curl -X POST "https://test.cardepass.com/openapi/v1/webhook-messages/6b2fde85aa267f6e3667d077/resend" \
+  -H "Authorization: Bearer your_access_token"
+```
+
+#### 响应示例
+
+```json
+{
+  "responseId": "12345678-1234-1234-1234-123456789012",
+  "hasError": false,
+  "errorCode": "",
+  "errorMessage": "",
+  "data": {
+    "id": "6b2fde85aa267f6e3667d077",
+    "type": "CardPay",
+    "createdTime": "2026-12-03T10:00:00.000Z",
+    "data": "{\"id\":\"TRANS-8f3c1a2b9d7e4f60a1b2c3d4\",...}",
+    "cardId": "6b1bc776c16d5af2aa4acc97",
+    "status": "Init",
+    "retryCount": 0,
+    "completedOn": null,
+    "lastAttemptTime": "2026-12-03T10:10:05.123Z",
+    "lastAttemptHttpStatusCode": 500,
+    "canResend": false
+  }
+}
+```
+
+#### 响应参数说明
+
+`data` 为重置为待推送状态后的消息，字段含义与查询接口的响应参数一致。接口返回时 `status` 为 `Init`（待推送）
+
+#### 使用说明
+
+1. **幂等处理**：重发的消息内容与原消息完全相同（`id`、`type`、`createdTime`、`data` 均不变），请按消息 `id` 做幂等处理，避免重复处理业务
+2. **异步处理**：重发为异步执行，接口返回只表示已受理。请稍后通过查询接口查看该消息的 `status`，变为 `Completed` 表示推送成功
+3. **前置条件**：重发前请确保 Webhook 已启用，并已订阅该消息类型，否则接口返回错误
+4. **推送地址**：消息会推送到当前配置的回调地址；推送未成功时系统会自动重试
+5. **避免重复发起**：消息处于 `Init`、`Pending` 状态时不能再次重发，请等待本次推送结束
+
+#### 状态码说明
+
+| 状态码 | 说明   | 解决方案     |
+|-----|------|----------|
+| 200 | 成功   | 请求处理成功   |
+| 401 | 未授权  | 重新获取访问令牌 |
+| 404 | 请求的资源不存在 | 检查接口路径是否正确 |
+
+#### 业务错误码
+
+HTTP 状态码为 200 且 `hasError` 为 `true` 时，`errorCode` 的可能取值：
+
+| 错误码 | 错误说明 | 解决方案 |
+|-----|-------|-------|
+| api_notify_not_found | 消息不存在或无权访问 | 通过查询接口确认消息ID是否正确、是否属于当前客户 |
+| api_notify_cannot_retry | 消息当前状态不允许重发 | 仅 Completed、Failed、Error 状态可重发；待推送、推送中、已取消的消息不能重发 |
+| api_notify_resend_webhook_unavailable | Webhook未启用或未订阅该消息类型 | 先启用 Webhook 并订阅该消息类型，再重发 |
+
+---
+
 ## 错误码说明
 
 #### 通用错误码
@@ -2522,6 +2752,7 @@ curl -X GET "https://test.cardepass.com/openapi/v1/transactions?transactionDateF
 1. **合理分页**：建议PageSize不超过100，避免单次请求数据量过大
 2. **时间范围**：查询时间范围不建议超过3个月
 3. **索引使用**：使用cardId等索引字段提高查询效率
+4. **Webhook 消息**：单次查询的日期跨度不能超过 31 天；翻页时保持查询条件不变并原样回传 pageCursor
 
 #### 幂等性
 
@@ -2529,12 +2760,18 @@ curl -X GET "https://test.cardepass.com/openapi/v1/transactions?transactionDateF
 2. **状态检查**：在重要操作前先查询当前状态
 3. **避免重复**：对于创建类操作，确保客户订单号唯一性
 
+#### Webhook 消息
+
+1. **幂等处理**：无论消息来自 Webhook 推送、查询还是重发，都按消息 `id` 做幂等处理
+2. **失败补偿**：定时通过查询接口核对推送状态为 `Failed` 的消息，处理完后调用重发接口
+
 ---
 
 ## 版本历史
 
 | 版本号  | 发布日期       | 更新内容 |
 |------|------------|------|
+| v1.6 | 2026-12-29 | 新增 Webhook 消息管理模块：GET /v1/webhook-messages 按创建日期范围与卡ID分页查询 Webhook 消息；POST /v1/webhook-messages/{id}/resend 重发指定消息 |
 | v1.5 | 2026-12-22 | GET /v1/cards/{cardId} 响应新增 mccWhitelist 与 mccWhitelistVersion，用于返回卡当前已生效的 MCC 白名单及版本 |
 | v1.4 | 2025-12-10 | 权限控制优化：1）新增 allowUpdateLimit 权限属性；2）基于卡模式的权限控制（标准卡不允许修改限额，共享余额卡不允许充值和提现）；3）修正共享卡开卡和修改限额接口的总限额字段说明（maxCreditAmount 为必填字段，必须为整数且 >= 1） |
 | v1.0 | 2025-06-26 | 第一版  |
@@ -2543,8 +2780,8 @@ curl -X GET "https://test.cardepass.com/openapi/v1/transactions?transactionDateF
 | v1.3 | 2025-09-05 | 修正GET /v1/orders/standard接口文档：将orderType参数标记为必填，增加使用orderNo和customerOrderNo查询的curl示例 |
 ---
 
-**文档最后更新时间**: 2026-12-22
-**文档版本**: v1.5
+**文档最后更新时间**: 2026-12-29
+**文档版本**: v1.6
 **API版本**: v1
 **生成方式**: 基于OpenAPI规范(swagger.json)自动生成
 

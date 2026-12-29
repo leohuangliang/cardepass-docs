@@ -443,6 +443,7 @@ public class OpenApiWebhookSignDemo
 - 确认您的回调地址是否可公网访问
 - 检查您是否正确配置了WebHook并启用了相关事件
 - 查看您的服务器日志，确认是否收到了请求但处理失败
+- 通过 OpenAPI 的消息查询接口（`GET /v1/webhook-messages`）按日期查询推送记录与推送状态；推送失败的消息可调用重发接口（`POST /v1/webhook-messages/{id}/resend`）重新推送。查询到的消息与推送报文完全一致，可复用同一套验签与幂等逻辑，详见 [API文档 - Webhook 消息管理](OpenApi-Reference.md#webhook-消息管理)
 
 ### 8.2 签名验证失败怎么办？
 
